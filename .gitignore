@@ -1,0 +1,32 @@
+# Build & Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDE & Editors
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+*.swp
+*.swo
+
+# OS Files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs & Uploads
+logs/
+*.log
+uploads/
+
+# Environment & Secret Property Files
+.env
+.env.*
+src/main/resources/application-prod.properties
+src/main/resources/application-local.properties
+src/main/resources/application-dev.properties
+src/main/resources/application-secret.properties
+src/main/resources/application-*.yml
