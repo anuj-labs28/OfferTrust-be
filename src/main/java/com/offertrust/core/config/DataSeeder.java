@@ -43,6 +43,7 @@ public class DataSeeder implements CommandLineRunner {
     @Override
     public void run(String... args) {
         if (userRepository.count() > 0) {
+            ensureDemoProfiles();
             return;
         }
 
@@ -138,5 +139,35 @@ public class DataSeeder implements CommandLineRunner {
                 .verifiedBy(hrUser)
                 .verificationRemarks("Seeded verified official offer")
                 .build());
+    }
+
+    private void ensureDemoProfiles() {
+        User admin = userRepository.findByEmailIgnoreCase("admin@offertrust.io").orElse(null);
+        userRepository.findByEmailIgnoreCase("coordinator@offertrust.io").ifPresent(coord -> {
+            if (coordinatorProfileRepository.findByUserId(coord.getId()).isEmpty()) {
+                coordinatorProfileRepository.save(PlacementCoordinatorProfile.builder()
+                        .user(coord)
+                        .collegeName("NIT Surat")
+                        .officialCollegeEmail("coordinator@offertrust.io")
+                        .employeeId("TPO-2026-01")
+                        .applicationStatus(ApplicationStatus.APPROVED)
+                        .reviewedBy(admin)
+                        .verificationRemarks("Seeded approved Placement Coordinator")
+                        .build());
+            }
+        });
+
+        userRepository.findByEmailIgnoreCase("hr@acmetech.com").ifPresent(hr -> {
+            hrProfileRepository.findByUserId(hr.getId()).ifPresent(profile -> {
+                if (!profile.isCompanyAuthorized() || profile.getApplicationStatus() != ApplicationStatus.APPROVED) {
+                    profile.setVerifiedHr(true);
+                    profile.setApplicationStatus(ApplicationStatus.APPROVED);
+                    profile.setCompanyAuthorized(true);
+                    profile.setCanSearchCandidates(true);
+                    profile.setCanUploadOfferLetters(true);
+                    hrProfileRepository.save(profile);
+                }
+            });
+        });
     }
 }
