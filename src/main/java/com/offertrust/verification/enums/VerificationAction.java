@@ -1,0 +1,13 @@
+package com.offertrust.verification.enums;
+
+public enum VerificationAction {
+    DOCUMENT_UPLOADED,
+    DOCUMENT_VERIFIED,
+    DOCUMENT_REJECTED,
+    APPLICATION_APPROVED,
+    APPLICATION_REJECTED,
+    RESUBMISSION_REQUESTED,
+    HR_AUTHORIZED,
+    HR_REVOKED,
+    VERIFICATION_STATUS_CHANGED
+}
