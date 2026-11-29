@@ -6,6 +6,15 @@ Transparent & Verified Recruitment Offer Portal API.
 
 **Frontend:** [OfferTrust-fe](https://github.com/anuj-labs28/OfferTrust-fe) (`dev` branch)
 
+### Live
+
+| | URL |
+| :--- | :--- |
+| **App** | http://3.90.226.9/ |
+| **Login** | http://3.90.226.9/login |
+| **API** | http://3.90.226.9:8081 |
+| **Swagger UI** | http://3.90.226.9:8081/swagger-ui/index.html |
+
 ---
 
 ## Test User Accounts
