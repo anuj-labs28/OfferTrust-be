@@ -503,6 +503,96 @@ class OfferTrustApplicationTests {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    void hrCanOnlyAccessOwnOffersAndDocumentsNotOtherHrs() throws Exception {
+        Organization org = organizationRepository.save(Organization.builder()
+                .name("IsoCorp")
+                .domain("isocorp.com")
+                .registrationNumber("ISO-REG-1")
+                .industry("Tech")
+                .status(OrganizationStatus.VERIFIED)
+                .build());
+
+        User hr1 = userRepository.save(User.builder()
+                .fullName("HR One")
+                .email("hr1@isocorp.com")
+                .passwordHash(passwordEncoder.encode("HrPass@123"))
+                .role(Role.HR)
+                .build());
+        hrProfileRepository.save(HrProfile.builder()
+                .user(hr1).organization(org).workEmail(hr1.getEmail())
+                .verifiedHr(true).applicationStatus(ApplicationStatus.APPROVED)
+                .companyAuthorized(true).canSearchCandidates(true).canUploadOfferLetters(true)
+                .build());
+
+        User hr2 = userRepository.save(User.builder()
+                .fullName("HR Two")
+                .email("hr2@isocorp.com")
+                .passwordHash(passwordEncoder.encode("HrPass@123"))
+                .role(Role.HR)
+                .build());
+        hrProfileRepository.save(HrProfile.builder()
+                .user(hr2).organization(org).workEmail(hr2.getEmail())
+                .verifiedHr(true).applicationStatus(ApplicationStatus.APPROVED)
+                .companyAuthorized(true).canSearchCandidates(true).canUploadOfferLetters(true)
+                .build());
+
+        User cand = userRepository.save(User.builder()
+                .fullName("Iso Candidate")
+                .email("isocand@student.edu")
+                .passwordHash(passwordEncoder.encode("Cand@123"))
+                .role(Role.CANDIDATE)
+                .build());
+        candidateProfileRepository.save(CandidateProfile.builder().user(cand).build());
+
+        String hr1Token = loginAndGetToken("hr1@isocorp.com", "HrPass@123");
+        String hr2Token = loginAndGetToken("hr2@isocorp.com", "HrPass@123");
+
+        IssueOfferRequest offerReq = new IssueOfferRequest();
+        offerReq.setCandidateEmail("isocand@student.edu");
+        offerReq.setRoleTitle("Backend Engineer");
+        offerReq.setCtcAmount(new BigDecimal("1800000"));
+
+        MockMultipartFile reqPart = new MockMultipartFile(
+                "request", "", MediaType.APPLICATION_JSON_VALUE, objectMapper.writeValueAsBytes(offerReq));
+        MvcResult issued = mockMvc.perform(multipart("/api/v1/offers/issue")
+                        .file(reqPart)
+                        .header("Authorization", "Bearer " + hr1Token))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Long hr1OfferId = objectMapper.readTree(issued.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+
+        // HR1 sees own offer; HR2 does NOT see HR1's offer
+        mockMvc.perform(get("/api/v1/offers/organization")
+                        .header("Authorization", "Bearer " + hr1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+
+        mockMvc.perform(get("/api/v1/offers/organization")
+                        .header("Authorization", "Bearer " + hr2Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        // HR2 cannot update HR1's offer status or view HR1's offer audit trail
+        UpdateOfferStatusRequest statusReq = new UpdateOfferStatusRequest();
+        statusReq.setOfferStatus(OfferStatus.WITHDRAWN);
+        mockMvc.perform(patch("/api/v1/offers/" + hr1OfferId + "/status")
+                        .header("Authorization", "Bearer " + hr2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(statusReq)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/offers/" + hr1OfferId + "/audit-trail")
+                        .header("Authorization", "Bearer " + hr2Token))
+                .andExpect(status().isForbidden());
+
+        // HR2 cannot view HR1's verification audit history
+        mockMvc.perform(get("/api/v1/verification/users/" + hr1.getId() + "/audit-history")
+                        .header("Authorization", "Bearer " + hr2Token))
+                .andExpect(status().isForbidden());
+    }
+
     private String registerAndGetToken(RegisterRequest req) throws Exception {
         MvcResult res = mockMvc.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)

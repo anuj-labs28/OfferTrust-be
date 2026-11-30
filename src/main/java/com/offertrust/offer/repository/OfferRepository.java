@@ -12,6 +12,8 @@ public interface OfferRepository extends JpaRepository<Offer, Long> {
     Optional<Offer> findByOfferCodeIgnoreCase(String offerCode);
     List<Offer> findByCandidateIdOrderByCreatedAtDesc(Long candidateId);
     List<Offer> findByOrganizationIdOrderByCreatedAtDesc(Long organizationId);
+    List<Offer> findByIssuedByHrIdOrderByCreatedAtDesc(Long issuedByHrId);
+    List<Offer> findByOrganizationIdAndCandidateSubmittedTrueOrderByCreatedAtDesc(Long organizationId);
     List<Offer> findByVerificationStatusOrderByCreatedAtDesc(VerificationStatus status);
     List<Offer> findByDocumentHash(String documentHash);
     boolean existsByCandidateIdAndOrganizationIdAndRoleTitleIgnoreCaseAndVerificationStatusNot(

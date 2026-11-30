@@ -100,6 +100,9 @@ public class Offer extends BaseEntity {
     @Column(length = 1000)
     private String fraudRiskRemarks;
 
+    @Column(length = 160)
+    private String externalCompanyName;
+
     @Lob
     @Column(columnDefinition = "TEXT")
     private String ocrExtractedText;

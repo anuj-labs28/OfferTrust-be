@@ -79,6 +79,7 @@ public class OfferServiceImpl implements OfferService {
         if (candidate.getRole() != Role.CANDIDATE) {
             throw new BadRequestException("Target user is not a candidate");
         }
+        validateOfferDates(request.getJoiningDate(), request.getExpiryDate());
 
         DocumentStorageService.StoredDocument storedDoc = document != null && !document.isEmpty()
                 ? documentStorageService.store(document)
@@ -144,11 +145,46 @@ public class OfferServiceImpl implements OfferService {
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
         Organization org = organizationRepository.findById(request.getOrganizationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Organization not found"));
+        validateOfferDates(request.getJoiningDate(), request.getExpiryDate());
+
+        String externalCompany = request.getExternalCompanyName() != null
+                && !request.getExternalCompanyName().isBlank()
+                ? request.getExternalCompanyName().trim()
+                : null;
+
+        String effectiveRoleTitle;
+        java.math.BigDecimal effectiveCtc;
+        java.math.BigDecimal effectiveFixed;
+        java.math.BigDecimal effectiveVariable;
+
+        if (externalCompany == null) {
+            if (request.getRoleTitle() == null || request.getRoleTitle().isBlank()) {
+                throw new BadRequestException("Role title is required");
+            }
+            if (request.getCtcAmount() == null || request.getCtcAmount().compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                throw new BadRequestException("CTC amount must be greater than 0");
+            }
+            if (request.getFixedComponent() == null || request.getVariableComponent() == null) {
+                throw new BadRequestException("Fixed and variable components are required");
+            }
+            effectiveRoleTitle = request.getRoleTitle().trim();
+            effectiveCtc = request.getCtcAmount();
+            effectiveFixed = request.getFixedComponent();
+            effectiveVariable = request.getVariableComponent();
+        } else {
+            effectiveRoleTitle = request.getRoleTitle() != null && !request.getRoleTitle().isBlank()
+                    ? request.getRoleTitle().trim()
+                    : "External Offer (" + externalCompany + ")";
+            effectiveCtc = request.getCtcAmount() != null ? request.getCtcAmount() : java.math.BigDecimal.ZERO;
+            effectiveFixed = request.getFixedComponent() != null ? request.getFixedComponent() : java.math.BigDecimal.ZERO;
+            effectiveVariable = request.getVariableComponent() != null ? request.getVariableComponent() : java.math.BigDecimal.ZERO;
+        }
 
         DocumentStorageService.StoredDocument storedDoc = documentStorageService.store(document);
+        String ocrExpectedCompany = externalCompany != null ? externalCompany : org.getName();
         VerificationOcrService.OfferOcrAnalysisResult ocr = ocrService.analyzeOfferLetter(
-                document, org.getName(), request.getRoleTitle(), request.getCtcAmount());
-        boolean duplicate = detectDuplicate(candidate.getId(), org.getId(), request.getRoleTitle(), storedDoc.sha256Hash());
+                document, ocrExpectedCompany, effectiveRoleTitle, effectiveCtc);
+        boolean duplicate = detectDuplicate(candidate.getId(), org.getId(), effectiveRoleTitle, storedDoc.sha256Hash());
         int riskScore = Math.min(100, ocr.fraudRiskScore() + (duplicate ? 40 : 0));
         boolean suspicious = ocr.suspiciousFlag() || duplicate;
 
@@ -156,10 +192,11 @@ public class OfferServiceImpl implements OfferService {
                 .offerCode(generateOfferCode())
                 .candidate(candidate)
                 .organization(org)
-                .roleTitle(request.getRoleTitle().trim())
-                .ctcAmount(request.getCtcAmount())
-                .fixedComponent(request.getFixedComponent())
-                .variableComponent(request.getVariableComponent())
+                .externalCompanyName(externalCompany)
+                .roleTitle(effectiveRoleTitle)
+                .ctcAmount(effectiveCtc)
+                .fixedComponent(effectiveFixed)
+                .variableComponent(effectiveVariable)
                 .currency(request.getCurrency() != null ? request.getCurrency() : "INR")
                 .workLocation(request.getWorkLocation())
                 .joiningDate(request.getJoiningDate())
@@ -174,12 +211,34 @@ public class OfferServiceImpl implements OfferService {
                 .fraudRiskScore(riskScore)
                 .fraudRiskRemarks(ocr.fraudRiskRemarks())
                 .ocrExtractedText(ocr.extractedText())
-                .verificationRemarks(duplicate ? "Duplicate offer or document hash detected during upload" : "Awaiting HR/Admin verification")
+                .verificationRemarks(duplicate
+                        ? "Duplicate offer or document hash detected during upload"
+                        : externalCompany != null
+                                ? "External offer from " + externalCompany + " submitted for manual HR contact & verification"
+                                : "Awaiting HR/Admin verification")
                 .build();
 
         offer = offerRepository.save(offer);
         recordAudit(offer, candidate, "CANDIDATE_UPLOADED",
-                "Candidate uploaded offer letter for verification" + (duplicate ? " [DUPLICATE FLAGGED]" : ""));
+                (externalCompany != null
+                        ? "Candidate uploaded external offer from " + externalCompany + " for verification"
+                        : "Candidate uploaded offer letter for verification")
+                        + (duplicate ? " [DUPLICATE FLAGGED]" : ""));
+
+        String notifyTitle = externalCompany != null
+                ? "External Offer Submitted for Verification"
+                : "Candidate Offer Uploaded for Review";
+        String notifyMsg = candidate.getFullName() + " (" + candidate.getEmail() + ") shared "
+                + (externalCompany != null ? "an external offer from " + externalCompany : "an offer")
+                + " (" + offer.getOfferCode() + "). Review extracted PDF details to validate and verify.";
+        hrProfileRepository.findByOrganizationId(org.getId()).stream()
+                .filter(HrProfile::isCompanyAuthorized)
+                .forEach(hr -> notificationService.send(
+                        hr.getUser(),
+                        NotificationType.OFFER_ISSUED,
+                        notifyTitle,
+                        notifyMsg
+                ));
 
         if (duplicate) {
             notificationService.send(
@@ -244,13 +303,21 @@ public class OfferServiceImpl implements OfferService {
 
         Long offerOrgId = offer.getOrganization().getId();
         boolean isCandidateOwner = offer.getCandidate().getId().equals(actorUserId);
-        boolean isOrgHr = (actor.getRole() == Role.HR || actor.getRole() == Role.COMPANY_ADMIN)
+        boolean isHrOwner = actor.getRole() == Role.HR
+                && offer.getIssuedByHr() != null
+                && offer.getIssuedByHr().getId().equals(actorUserId);
+        boolean isCompanyAdmin = actor.getRole() == Role.COMPANY_ADMIN
                 && hrProfileRepository.findByUserId(actorUserId)
                         .map(hr -> hr.getOrganization().getId().equals(offerOrgId))
                         .orElse(false);
 
-        if (!isCandidateOwner && !isOrgHr && actor.getRole() != Role.PLATFORM_ADMIN) {
+        if (!isCandidateOwner && !isHrOwner && !isCompanyAdmin && actor.getRole() != Role.PLATFORM_ADMIN) {
             throw new ForbiddenException("You are not authorized to update this offer's status");
+        }
+        if (actor.getRole() == Role.CANDIDATE
+                && request.getOfferStatus() != OfferStatus.ACCEPTED
+                && request.getOfferStatus() != OfferStatus.DECLINED) {
+            throw new ForbiddenException("Candidates can only accept or decline an offer");
         }
 
         offer.setOfferStatus(request.getOfferStatus());
@@ -282,13 +349,25 @@ public class OfferServiceImpl implements OfferService {
     @Override
     @Transactional(readOnly = true)
     public List<OfferResponse> getOrganizationOffers(Long hrUserId) {
+        User actor = userRepository.findById(hrUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         HrProfile hrProfile = hrProfileRepository.findByUserId(hrUserId)
                 .orElseThrow(() -> new ForbiddenException("HR profile not found"));
         if (!hrProfile.isCompanyAuthorized()) {
             throw new ForbiddenException("HR is not yet authorized by Company Admin");
         }
-        return offerRepository.findByOrganizationIdOrderByCreatedAtDesc(hrProfile.getOrganization().getId())
-                .stream()
+        List<Offer> offers;
+        if (actor.getRole() == Role.HR) {
+            java.util.Map<Long, Offer> scoped = new java.util.LinkedHashMap<>();
+            offerRepository.findByIssuedByHrIdOrderByCreatedAtDesc(hrUserId)
+                    .forEach(o -> scoped.put(o.getId(), o));
+            offerRepository.findByOrganizationIdAndCandidateSubmittedTrueOrderByCreatedAtDesc(hrProfile.getOrganization().getId())
+                    .forEach(o -> scoped.putIfAbsent(o.getId(), o));
+            offers = new java.util.ArrayList<>(scoped.values());
+        } else {
+            offers = offerRepository.findByOrganizationIdOrderByCreatedAtDesc(hrProfile.getOrganization().getId());
+        }
+        return offers.stream()
                 .map(this::toResponse)
                 .toList();
     }
@@ -303,10 +382,28 @@ public class OfferServiceImpl implements OfferService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<OfferAuditLogResponse> getOfferAuditTrail(Long offerId) {
-        if (!offerRepository.existsById(offerId)) {
-            throw new ResourceNotFoundException("Offer not found");
+    public List<OfferAuditLogResponse> getOfferAuditTrail(Long offerId, Long actorUserId) {
+        Offer offer = offerRepository.findById(offerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Offer not found"));
+        User actor = userRepository.findById(actorUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        boolean allowed = switch (actor.getRole()) {
+            case PLATFORM_ADMIN, PLACEMENT_COORDINATOR -> true;
+            case CANDIDATE -> offer.getCandidate().getId().equals(actorUserId);
+            case HR -> (offer.getIssuedByHr() != null && offer.getIssuedByHr().getId().equals(actorUserId))
+                    || (offer.isCandidateSubmitted()
+                            && hrProfileRepository.findByUserId(actorUserId)
+                                    .map(hr -> hr.getOrganization().getId().equals(offer.getOrganization().getId()))
+                                    .orElse(false));
+            case COMPANY_ADMIN -> hrProfileRepository.findByUserId(actorUserId)
+                    .map(hr -> hr.getOrganization().getId().equals(offer.getOrganization().getId()))
+                    .orElse(false);
+        };
+        if (!allowed) {
+            throw new ForbiddenException("You do not have permission to view this offer's audit trail");
         }
+
         return auditLogRepository.findByOfferIdOrderByCreatedAtDesc(offerId)
                 .stream()
                 .map(log -> OfferAuditLogResponse.builder()
@@ -427,6 +524,19 @@ public class OfferServiceImpl implements OfferService {
         return "OT-" + Year.now().getValue() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
     }
 
+    private static void validateOfferDates(java.time.LocalDate joiningDate, java.time.LocalDate expiryDate) {
+        java.time.LocalDate today = java.time.LocalDate.now();
+        if (joiningDate != null && joiningDate.isBefore(today)) {
+            throw new BadRequestException("Joining date cannot be in the past");
+        }
+        if (expiryDate != null && expiryDate.isBefore(today)) {
+            throw new BadRequestException("Offer expiry date cannot be in the past");
+        }
+        if (joiningDate != null && expiryDate != null && expiryDate.isBefore(joiningDate)) {
+            throw new BadRequestException("Offer expiry date cannot be earlier than the joining date");
+        }
+    }
+
     private OfferResponse toResponse(Offer o) {
         return OfferResponse.builder()
                 .id(o.getId())
@@ -447,6 +557,8 @@ public class OfferServiceImpl implements OfferService {
                 .offerStatus(o.getOfferStatus())
                 .verificationStatus(o.getVerificationStatus())
                 .candidateSubmitted(o.isCandidateSubmitted())
+                .externalCompanyName(o.getExternalCompanyName())
+                .ocrExtractedText(o.getOcrExtractedText())
                 .duplicateFlagged(o.isDuplicateFlagged())
                 .suspiciousFlagged(o.isSuspiciousFlagged())
                 .fraudRiskScore(o.getFraudRiskScore())

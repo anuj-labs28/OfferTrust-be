@@ -1,8 +1,8 @@
 package com.offertrust.offer.dto;
 
 import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -10,21 +10,20 @@ import java.time.LocalDate;
 
 @Data
 public class UploadOfferRequest {
-    @NotNull(message = "Organization ID is required")
+    @NotNull(message = "Target Organization ID is required")
     private Long organizationId;
 
-    @NotBlank(message = "Role title is required")
+    @Size(max = 160)
+    private String externalCompanyName;
+
     private String roleTitle;
 
-    @NotNull(message = "CTC amount is required")
-    @DecimalMin(value = "0.0", inclusive = false)
+    @DecimalMin(value = "0.0")
     private BigDecimal ctcAmount;
 
-    @NotNull(message = "Fixed component is required")
     @DecimalMin(value = "0.0")
     private BigDecimal fixedComponent;
 
-    @NotNull(message = "Variable component is required")
     @DecimalMin(value = "0.0")
     private BigDecimal variableComponent;
 

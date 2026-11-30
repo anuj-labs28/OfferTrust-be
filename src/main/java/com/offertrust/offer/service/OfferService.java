@@ -13,6 +13,6 @@ public interface OfferService {
     List<OfferResponse> getCandidateOffers(Long candidateId);
     List<OfferResponse> getOrganizationOffers(Long hrUserId);
     OfferResponse verifyByOfferCode(String offerCode);
-    List<OfferAuditLogResponse> getOfferAuditTrail(Long offerId);
+    List<OfferAuditLogResponse> getOfferAuditTrail(Long offerId, Long actorUserId);
     CandidateOfferCheckResponse checkCandidateOffersForHr(Long hrUserId, String candidateEmail);
 }

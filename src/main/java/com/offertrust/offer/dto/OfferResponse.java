@@ -30,6 +30,8 @@ public class OfferResponse {
     private OfferStatus offerStatus;
     private VerificationStatus verificationStatus;
     private boolean candidateSubmitted;
+    private String externalCompanyName;
+    private String ocrExtractedText;
     private boolean duplicateFlagged;
     private boolean suspiciousFlagged;
     private int fraudRiskScore;

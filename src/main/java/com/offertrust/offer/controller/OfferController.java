@@ -27,7 +27,7 @@ public class OfferController {
     private final OfferService offerService;
 
     @PostMapping(value = "/issue", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('HR', 'COMPANY_ADMIN')")
+    @PreAuthorize("hasRole('HR')")
     @Operation(summary = "Issue an official offer letter as a verified organization HR")
     public ResponseEntity<ApiResponse<OfferResponse>> issueOffer(
             @AuthenticationPrincipal UserPrincipal principal,
@@ -96,9 +96,11 @@ public class OfferController {
 
     @GetMapping("/{offerId}/audit-trail")
     @PreAuthorize("isAuthenticated()")
-    @Operation(summary = "Get digital audit trail for an offer")
-    public ResponseEntity<ApiResponse<List<OfferAuditLogResponse>>> getAuditTrail(@PathVariable Long offerId) {
-        return ResponseEntity.ok(ApiResponse.ok(offerService.getOfferAuditTrail(offerId)));
+    @Operation(summary = "Get digital audit trail for an offer (scoped by ownership)")
+    public ResponseEntity<ApiResponse<List<OfferAuditLogResponse>>> getAuditTrail(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long offerId) {
+        return ResponseEntity.ok(ApiResponse.ok(offerService.getOfferAuditTrail(offerId, principal.getId())));
     }
 
     @GetMapping("/hr/check-candidate")
