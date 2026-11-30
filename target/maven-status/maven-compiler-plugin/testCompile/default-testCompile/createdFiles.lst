@@ -1,0 +1,3 @@
+com\offertrust\core\security\JwtServiceTest.class
+com\offertrust\verification\service\impl\VerificationOcrServiceTest.class
+com\offertrust\OfferTrustApplicationTests.class
