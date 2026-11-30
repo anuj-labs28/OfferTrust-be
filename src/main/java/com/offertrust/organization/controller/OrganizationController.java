@@ -50,8 +50,8 @@ public class OrganizationController {
     }
 
     @PatchMapping("/{organizationId}/verify")
-    @PreAuthorize("hasRole('PLATFORM_ADMIN')")
-    @Operation(summary = "Verify, suspend, or blacklist an organization (Platform Admin)")
+    @PreAuthorize("hasAnyRole('PLATFORM_ADMIN', 'PLACEMENT_COORDINATOR')")
+    @Operation(summary = "Verify, suspend, or blacklist an organization (Platform Admin / Placement Coordinator)")
     public ResponseEntity<ApiResponse<OrganizationResponse>> verifyOrganization(
             @PathVariable Long organizationId,
             @Valid @RequestBody VerifyOrganizationRequest request,

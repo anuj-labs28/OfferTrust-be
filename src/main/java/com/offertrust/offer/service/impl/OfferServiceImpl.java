@@ -7,6 +7,10 @@ import com.offertrust.candidate.repository.CandidateProfileRepository;
 import com.offertrust.core.exception.BadRequestException;
 import com.offertrust.core.exception.ForbiddenException;
 import com.offertrust.core.exception.ResourceNotFoundException;
+import com.offertrust.fraud.domain.FraudReport;
+import com.offertrust.fraud.enums.BlacklistTargetType;
+import com.offertrust.fraud.enums.FraudReportStatus;
+import com.offertrust.fraud.repository.FraudReportRepository;
 import com.offertrust.iam.domain.User;
 import com.offertrust.iam.enums.Role;
 import com.offertrust.iam.repository.UserRepository;
@@ -52,6 +56,7 @@ public class OfferServiceImpl implements OfferService {
     private final DocumentStorageService documentStorageService;
     private final VerificationOcrService ocrService;
     private final NotificationService notificationService;
+    private final FraudReportRepository fraudReportRepository;
 
     @Override
     @Transactional
@@ -124,6 +129,11 @@ public class OfferServiceImpl implements OfferService {
                 "Offer " + offer.getOfferCode() + " for role " + offer.getRoleTitle() + " has been issued."
         );
 
+        if (duplicate) {
+            notifyAndFlagDuplicate(offer, hrUser, BlacklistTargetType.HR, hrUser.getId(),
+                    "HR (" + hrUser.getEmail() + ") issued a duplicate offer or reused an existing document hash.");
+        }
+
         return toResponse(offer);
     }
 
@@ -178,6 +188,8 @@ public class OfferServiceImpl implements OfferService {
                     "Duplicate Offer Flagged",
                     "Your uploaded offer " + offer.getOfferCode() + " matched an existing offer or document hash."
             );
+            notifyAndFlagDuplicate(offer, candidate, BlacklistTargetType.CANDIDATE, candidate.getId(),
+                    "Candidate (" + candidate.getEmail() + ") uploaded a duplicate offer or reused an existing document hash.");
         }
 
         return toResponse(offer);
@@ -372,6 +384,34 @@ public class OfferServiceImpl implements OfferService {
                         candidateId, orgId, roleTitle.trim(), VerificationStatus.REJECTED);
         boolean sameDocHashExists = documentHash != null && !offerRepository.findByDocumentHash(documentHash).isEmpty();
         return sameRoleExists || sameDocHashExists;
+    }
+
+    private void notifyAndFlagDuplicate(
+            Offer offer,
+            User actor,
+            BlacklistTargetType targetType,
+            Long targetEntityId,
+            String details
+    ) {
+        fraudReportRepository.save(FraudReport.builder()
+                .reportedBy(actor)
+                .offer(offer)
+                .targetType(targetType)
+                .targetEntityId(targetEntityId)
+                .reason("Auto-flagged duplicate offer / document hash (" + offer.getOfferCode() + ")")
+                .evidenceDetails(details + " Risk Score: " + offer.getFraudRiskScore() + "/100.")
+                .status(FraudReportStatus.OPEN)
+                .build());
+
+        String title = "Duplicate Offer Detected (" + offer.getOfferCode() + ")";
+        String message = details + " Review under Fraud Reports.";
+
+        for (User coordinator : userRepository.findByRole(Role.PLACEMENT_COORDINATOR)) {
+            notificationService.send(coordinator, NotificationType.DUPLICATE_DETECTED, title, message);
+        }
+        for (User admin : userRepository.findByRole(Role.PLATFORM_ADMIN)) {
+            notificationService.send(admin, NotificationType.DUPLICATE_DETECTED, title, message);
+        }
     }
 
     private void recordAudit(Offer offer, User actor, String action, String details) {

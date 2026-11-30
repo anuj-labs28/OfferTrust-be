@@ -200,7 +200,7 @@ class OfferTrustApplicationTests {
         String hrToken = registerAndGetToken(hrReg);
         Long hrUserId = userRepository.findByEmailIgnoreCase("hr@testcorp.in").orElseThrow().getId();
 
-        // Approved PC approves Company Admin & HR
+        // Approved PC approves Company Admin first
         mockMvc.perform(patch("/api/v1/verification/coordinator/users/" + caUserId + "/review")
                         .header("Authorization", "Bearer " + pcToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -208,19 +208,14 @@ class OfferTrustApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.organizationStatus").value("VERIFIED"));
 
+        // PC cannot approve HR before Company Admin authorizes them
         mockMvc.perform(patch("/api/v1/verification/coordinator/users/" + hrUserId + "/review")
                         .header("Authorization", "Bearer " + pcToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(approveReq)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.applicationStatus").value("APPROVED"));
-
-        // HR cannot access candidate verification before Company Admin authorizes HR
-        mockMvc.perform(get("/api/v1/verification/hr/candidates")
-                        .header("Authorization", "Bearer " + hrToken))
                 .andExpect(status().isForbidden());
 
-        // 3. Company Admin authorizes HR
+        // 3. Step 1: Company Admin authorizes HR first
         HrAuthorizationRequest authReq = new HrAuthorizationRequest();
         authReq.setCompanyAuthorized(true);
         authReq.setCanSearchCandidates(true);
@@ -233,6 +228,19 @@ class OfferTrustApplicationTests {
                         .content(objectMapper.writeValueAsString(authReq)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.companyAuthorized").value(true));
+
+        // HR still cannot access candidate verification before Placement Coordinator secondary approval
+        mockMvc.perform(get("/api/v1/verification/hr/candidates")
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isForbidden());
+
+        // Step 2: Approved PC grants secondary approval to HR
+        mockMvc.perform(patch("/api/v1/verification/coordinator/users/" + hrUserId + "/review")
+                        .header("Authorization", "Bearer " + pcToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(approveReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applicationStatus").value("APPROVED"));
 
         // 4. Register Fresher Candidate, check checklist has NO experience doc, upload & HR verifies
         RegisterRequest candReg = new RegisterRequest();

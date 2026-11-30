@@ -248,6 +248,13 @@ public class VerificationServiceImpl implements VerificationService {
         HrProfile hrProfile = hrProfileRepository.findByUserId(targetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("HR / Company Admin profile not found"));
 
+        if (target.getRole() == Role.HR
+                && request.getStatus() == ApplicationStatus.APPROVED
+                && !hrProfile.isCompanyAuthorized()) {
+            throw new ForbiddenException(
+                    "Company Admin must authorize this HR member first before Placement Coordinator can approve them");
+        }
+
         String prev = hrProfile.getApplicationStatus().name();
         hrProfile.setApplicationStatus(request.getStatus());
         hrProfile.setVerifiedHr(request.getStatus() == ApplicationStatus.APPROVED);
